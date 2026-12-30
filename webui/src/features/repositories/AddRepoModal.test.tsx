@@ -6,7 +6,12 @@ import { useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as m from "../../paraglide/messages";
 import { useShowModal } from "../../components/common/ModalManager";
-import type { Repo } from "../../../gen/ts/v1/config_pb";
+import {
+  HookSchema,
+  Hook_Edge,
+  Hook_Scope,
+  type Repo,
+} from "../../../gen/ts/v1/config_pb";
 
 const mockBuildCfg = vi.hoisted(() => ({ isWindows: false }));
 vi.mock("../../state/buildcfg", async (importOriginal) => {
@@ -75,6 +80,11 @@ const fillCreateForm = async (
   await user.paste(uri);
   await user.type(getPasswordInput(), password);
 };
+
+const findJsonCode = (pattern: RegExp) =>
+  screen.findByText(
+    (_, el) => el?.tagName === "CODE" && pattern.test(el.textContent ?? ""),
+  );
 
 describe("AddRepoModal", () => {
   beforeEach(() => {
@@ -578,7 +588,7 @@ describe("AddRepoModal", () => {
     });
     expect(previewTrigger).toBeEnabled();
     await user.click(previewTrigger);
-    const jsonPreview = await screen.findByText(/"id": "remote-repo"/);
+    const jsonPreview = await findJsonCode(/"id": "remote-repo"/);
     expect(jsonPreview).toBeInTheDocument();
     expect(jsonPreview).toHaveTextContent(/"autoUnlock": false/);
     expect(jsonPreview).toHaveTextContent(/"shared": false/);
@@ -1664,7 +1674,7 @@ describe("AddRepoModal SFTP behavior", () => {
     });
     expect(previewTrigger).toBeEnabled();
     await user.click(previewTrigger);
-    expect(await screen.findByText(/"id": "ext-repo"/)).toBeInTheDocument();
+    expect(await findJsonCode(/"id": "ext-repo"/)).toBeInTheDocument();
 
     const closeButtons = screen.getAllByRole("button", {
       name: m.button_close(),
@@ -1673,6 +1683,40 @@ describe("AddRepoModal SFTP behavior", () => {
     for (const btn of closeButtons) {
       expect(btn).toBeEnabled();
     }
+  });
+
+  it("shows hook count badge and allows expanding hooks in read-only mode with disabled fields", async () => {
+    const template = makeRepo({
+      id: "ext-hook-repo",
+      uri: "/tmp/ext-hook-repo",
+      password: "pw",
+      hooks: [
+        create(HookSchema, {
+          triggers: [
+            { scope: Hook_Scope.TASK_BACKUP, edges: [Hook_Edge.ENTER] },
+          ],
+          action: {
+            case: "actionCommand",
+            value: { command: "echo readonly" },
+          },
+        }),
+      ],
+    });
+    const { user } = renderWithProviders(
+      <AddRepoModal template={template} />,
+      {
+        config: makeConfig({ repos: [template] }),
+        capabilities: makeCapabilities({ configReadOnly: true }),
+      },
+    );
+
+    expect(screen.getByTestId("two-pane-nav-badge-hooks")).toHaveTextContent(
+      "1",
+    );
+    const toggle = screen.getByTestId("hook-row-toggle");
+    expect(toggle).toBeEnabled();
+    await user.click(toggle);
+    expect(screen.getByTestId("hook-command").closest("fieldset")).toBeDisabled();
   });
 
   it("displays env and file secret reference hints for URI, password, env vars, and flags", async () => {
@@ -1750,7 +1794,8 @@ describe("AddRepoModal SFTP behavior", () => {
     } finally { Object.defineProperty(navigator, "clipboard", { value: origClipboard, configurable: true }); }
     await user.click(screen.getByRole("combobox", { name: m.add_repo_modal_field_engine() }));
     await user.click(await screen.findByRole("option", { name: /Rustic \(Experimental\)/i }));
-    expect((await screen.findByText(/"engine": "ENGINE_RUSTIC"/)).textContent).not.toContain("sftp.args");
+    const jsonCode = await findJsonCode(/"engine": "ENGINE_RUSTIC"/);
+    expect(jsonCode.textContent).not.toContain("sftp.args");
   });
 
   it("hides Retention without forgetPolicy, clamps percentages, and rejects leading-whitespace env vars", async () => {

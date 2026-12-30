@@ -1,7 +1,11 @@
+import React, { useState } from "react";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { BUILTIN_HOOK_TYPE_DESCRIPTORS, makeCapabilities } from "../../test/proto";
+import {
+  BUILTIN_HOOK_TYPE_DESCRIPTORS,
+  makeCapabilities,
+} from "../../test/proto";
 import * as m from "../../paraglide/messages";
 import { HooksFormList, HookFields } from "./HooksFormList";
 import { renderWithProviders } from "../../test/render";
@@ -22,7 +26,7 @@ describe("HooksFormList", () => {
     expect(
       screen.getByRole("button", { name: m.add_plan_modal_field_add_hook() }),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Hook 1:/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("hook-row")).not.toBeInTheDocument();
   });
 
   it("adding a COMMAND hook emits descriptor-default triggers without deprecated conditions", async () => {
@@ -47,8 +51,14 @@ describe("HooksFormList", () => {
     });
     expect("conditions" in emitted[0]).toBe(false);
     expect(
-      screen.getByText(`Hook 1: ${m.repo_hooks_command_label()}`),
+      within(screen.getByTestId("hook-row")).getByText(
+        m.repo_hooks_command_label(),
+      ),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("hook-row-toggle")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
   });
 
   it("handles alwaysEmitImplicit null/undefined oneof keys cleanly", () => {
@@ -59,7 +69,11 @@ describe("HooksFormList", () => {
       actionSlack: { webhookUrl: "https://example.com", template: "hi" },
     };
     renderWithProviders(<HooksFormList defaultValue={[hook]} />);
-    expect(screen.getByText("Hook 1: Slack")).toBeInTheDocument();
+    expect(within(screen.getByTestId("hook-row")).getByText("Slack")).toBeInTheDocument();
+    expect(screen.getByTestId("hook-row-toggle")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 
   it("supports BRACKET mode for DockerLifecycle and BackgroundCommand", async () => {
@@ -102,7 +116,7 @@ describe("HooksFormList", () => {
       {
         triggers: [{ scope: "SCOPE_FLOW" }],
         actionBackgroundCommand: {
-          command: "",
+          command: expect.stringContaining("BACKREST_READY_FD"),
           readyTimeoutSeconds: 30,
           stopTimeoutSeconds: 10,
         },
@@ -130,7 +144,7 @@ describe("HooksFormList", () => {
     );
     expect(screen.queryByTestId("hook-command-exit")).not.toBeInTheDocument();
 
-    await user.click(screen.getByTestId("hook-command-paired-mode"));
+    await user.click(screen.getByTestId("hook-command-mode-bracket"));
     const pairedHook = onChange.mock.calls.at(-1)![0] as HookFields[];
     expect(pairedHook[0].triggers).toEqual([{ scope: "SCOPE_TASK_BACKUP" }]);
     expect(screen.getByTestId("hook-command-exit")).toBeInTheDocument();
@@ -139,7 +153,7 @@ describe("HooksFormList", () => {
     const withExit = onChange.mock.calls.at(-1)![0] as HookFields[];
     expect(withExit[0].actionCommand?.exitCommand).toBe("umount /mnt");
 
-    await user.click(screen.getByTestId("hook-command-paired-mode"));
+    await user.click(screen.getByTestId("hook-command-mode-edges"));
     const backToEdges = onChange.mock.calls.at(-1)![0] as HookFields[];
     expect(backToEdges[0].triggers).toEqual([
       { scope: "SCOPE_TASK_BACKUP", edges: ["EDGE_ENTER"] },
@@ -166,6 +180,7 @@ describe("HooksFormList", () => {
       },
     );
 
+    await user.click(screen.getByTestId("hook-row-toggle"));
     expect(screen.getByTestId("hook-triggers-bracket")).toBeInTheDocument();
     await openAddHookMenu(user);
     expect(
@@ -195,6 +210,7 @@ describe("HooksFormList", () => {
       <HooksFormList context="repo" defaultValue={initial} />,
     );
 
+    await user.click(screen.getAllByTestId("hook-row-toggle")[1]);
     const removeButtons = screen.getAllByTestId("hook-remove");
     await user.click(removeButtons[0]);
 
@@ -221,6 +237,26 @@ describe("HooksFormList", () => {
     expect(screen.queryByTestId("hook-custom-edges")).not.toBeInTheDocument();
   });
 
+  it("defaults event-driven notification hooks to SCOPE_TASK_BACKUP and EDGE_EXIT", async () => {
+    for (const context of ["plan", "repo"] as const) {
+      const onChange = vi.fn();
+      const { user, unmount } = renderWithProviders(
+        <HooksFormList context={context} onChange={onChange} />,
+      );
+
+      await openAddHookMenu(user);
+      await user.click(await screen.findByRole("menuitem", { name: "Discord" }));
+
+      expect(onChange).toHaveBeenLastCalledWith([
+        {
+          triggers: [{ scope: "SCOPE_TASK_BACKUP", edges: ["EDGE_EXIT"] }],
+          actionDiscord: { webhookUrl: "", template: "{{ .Summary }}" },
+        },
+      ]);
+      unmount();
+    }
+  });
+
   it("filters prune/check scopes on plan context but keeps them on repo context", async () => {
     const initial: HookFields[] = [
       {
@@ -233,6 +269,7 @@ describe("HooksFormList", () => {
     const planView = renderWithProviders(
       <HooksFormList context="plan" defaultValue={initial} />,
     );
+    await user.click(planView.getByTestId("hook-row-toggle"));
     const planScopeSelect = within(
       planView.getByTestId("hook-trigger-scope"),
     ).getByRole("combobox");
@@ -248,6 +285,7 @@ describe("HooksFormList", () => {
     const repoView = renderWithProviders(
       <HooksFormList context="repo" defaultValue={initial} />,
     );
+    await user.click(repoView.getByTestId("hook-row-toggle"));
     const repoScopeSelect = within(
       repoView.getByTestId("hook-trigger-scope"),
     ).getByRole("combobox");
@@ -276,6 +314,7 @@ describe("HooksFormList", () => {
       />,
     );
 
+    await user.click(screen.getByTestId("hook-row-toggle"));
     await user.click(screen.getByTestId("hook-trigger-add"));
     const emitted = onChange.mock.calls.at(-1)![0] as HookFields[];
     expect(emitted[0].triggers).toHaveLength(2);
@@ -300,11 +339,14 @@ describe("HooksFormList", () => {
       <HooksFormList context="repo" defaultValue={initial} onChange={onChange} />,
     );
 
+    await user.click(screen.getByTestId("hook-row-toggle"));
     const edgesSelect = within(
       screen.getByTestId("hook-trigger-edges"),
     ).getByRole("combobox");
     await user.click(edgesSelect);
-    await user.click(await screen.findByRole("option", { name: /EDGE_EXIT_ERROR/ }));
+    await user.click(
+      await screen.findByRole("option", { name: /EDGE_EXIT_ERROR/ }),
+    );
 
     expect(screen.getByTestId("hook-trigger-edges")).toBeInTheDocument();
     const emitted = onChange.mock.calls.at(-1)![0] as HookFields[];
@@ -316,7 +358,7 @@ describe("HooksFormList", () => {
     expect(afterAdd[0].triggers![1].edges!.length).toBeGreaterThan(0);
   });
 
-  it("renders omitted actionDockerLifecycle.onlyRestoreAffected as unchecked", () => {
+  it("renders omitted actionDockerLifecycle.onlyRestoreAffected as unchecked", async () => {
     const initial: HookFields[] = [
       {
         triggers: [{ scope: "SCOPE_FLOW" }],
@@ -326,27 +368,34 @@ describe("HooksFormList", () => {
         },
       },
     ];
-    renderWithProviders(<HooksFormList defaultValue={initial} />);
+    const { user } = renderWithProviders(
+      <HooksFormList defaultValue={initial} />,
+    );
+    await user.click(screen.getByTestId("hook-row-toggle"));
+    await user.click(screen.getByTestId("hook-options-toggle"));
     const checkbox = screen
       .getByTestId("hook-docker-lifecycle-only-restore")
       .querySelector("input");
     expect(checkbox).not.toBeChecked();
   });
 
-  it("preserves a saved context-filtered scope in plan context", () => {
+  it("preserves a saved context-filtered scope in plan context", async () => {
     const initial: HookFields[] = [
       {
         triggers: [{ scope: "SCOPE_TASK_PRUNE", edges: ["EDGE_EXIT_ERROR"] }],
         actionCommand: { command: "echo pruned" },
       },
     ];
-    renderWithProviders(<HooksFormList context="plan" defaultValue={initial} />);
+    const { user } = renderWithProviders(
+      <HooksFormList context="plan" defaultValue={initial} />,
+    );
+    await user.click(screen.getByTestId("hook-row-toggle"));
     expect(
       within(screen.getByTestId("hook-trigger-scope")).getByRole("combobox"),
     ).toHaveTextContent(m.hook_scope_task_prune());
   });
 
-  it("reorders and removes hooks", async () => {
+  it("reorders and removes hooks and keeps expandedKey attached to moved row", async () => {
     const onChange = vi.fn();
     const initial: HookFields[] = [
       {
@@ -362,6 +411,7 @@ describe("HooksFormList", () => {
       <HooksFormList defaultValue={initial} onChange={onChange} />,
     );
 
+    await user.click(screen.getAllByTestId("hook-row-toggle")[0]);
     const moveDownButtons = screen.getAllByTestId("hook-move-down");
     expect(moveDownButtons[1]).toBeDisabled();
     await user.click(moveDownButtons[0]);
@@ -370,6 +420,8 @@ describe("HooksFormList", () => {
       "second",
       "first",
     ]);
+    // Expanded row moved with "first" to index 1.
+    expect(screen.getByTestId("hook-command")).toHaveValue("first");
 
     const removeButtons = screen.getAllByRole("button", {
       name: m.hooks_form_list_remove_hook(),
@@ -379,7 +431,7 @@ describe("HooksFormList", () => {
     expect(afterRemove.map((h) => h.actionCommand?.command)).toEqual(["first"]);
   });
 
-  it("displays env and file secret reference hints on hook secret fields", () => {
+  it("displays env and file secret reference hints on hook secret fields", async () => {
     const initial: HookFields[] = [
       {
         triggers: [{ scope: "SCOPE_TASK", edges: ["EDGE_EXIT_ERROR"] }],
@@ -399,11 +451,15 @@ describe("HooksFormList", () => {
         },
       },
     ];
-    renderWithProviders(
+    const { user } = renderWithProviders(
       <HooksFormList defaultValue={initial} onChange={vi.fn()} />,
     );
 
+    const toggles = screen.getAllByTestId("hook-row-toggle");
+    await user.click(toggles[0]);
     expect(screen.getByText("Env: DISCORD_HOOK")).toBeInTheDocument();
+
+    await user.click(toggles[1]);
     expect(
       screen.getByText("File: /run/secrets/gotify-token"),
     ).toBeInTheDocument();
@@ -423,6 +479,7 @@ describe("HooksFormList", () => {
     const { user } = renderWithProviders(
       <HooksFormList defaultValue={initial} onChange={onChange} />,
     );
+    await user.click(screen.getByTestId("hook-row-toggle"));
     const input = screen.getByTestId("hook-docker-lifecycle-containers");
     await user.type(input, ",app2");
     expect(input).toHaveValue("app1,app2");
@@ -435,5 +492,94 @@ describe("HooksFormList", () => {
         },
       },
     ]);
+  });
+
+  it("auto-expands external prefix appends but not full replacements", async () => {
+    const h0: HookFields = {
+      triggers: [{ scope: "SCOPE_TASK_BACKUP", edges: ["EDGE_ENTER"] }],
+      actionCommand: { command: "one" },
+    };
+    const h1: HookFields = {
+      triggers: [{ scope: "SCOPE_FLOW" }],
+      actionDockerLifecycle: { mode: "MODE_STOP_AND_RESTART", containers: [] },
+    };
+    const r0: HookFields = {
+      triggers: [{ scope: "SCOPE_TASK_BACKUP", edges: ["EDGE_ENTER"] }],
+      actionCommand: { command: "replaced-0" },
+    };
+    const r1: HookFields = {
+      triggers: [{ scope: "SCOPE_TASK_BACKUP", edges: ["EDGE_EXIT"] }],
+      actionCommand: { command: "replaced-1" },
+    };
+
+    const Harness = () => {
+      const [list, setList] = useState<HookFields[]>([h0]);
+      return (
+        <div>
+          <button type="button" onClick={() => setList((prev) => [...prev, h1])}>
+            append
+          </button>
+          <button type="button" onClick={() => setList([r0, r1])}>
+            replace
+          </button>
+          <HooksFormList value={list} />
+        </div>
+      );
+    };
+
+    const { user } = renderWithProviders(<Harness />);
+    expect(screen.getByTestId("hook-row-toggle")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+
+    await user.click(screen.getByRole("button", { name: "append" }));
+    const afterAppend = screen.getAllByTestId("hook-row-toggle");
+    expect(afterAppend).toHaveLength(2);
+    expect(afterAppend[0]).toHaveAttribute("aria-expanded", "false");
+    expect(afterAppend[1]).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(afterAppend[1]);
+    expect(afterAppend[1]).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(screen.getByRole("button", { name: "replace" }));
+    const afterReplace = screen.getAllByTestId("hook-row-toggle");
+    expect(afterReplace[0]).toHaveAttribute("aria-expanded", "false");
+    expect(afterReplace[1]).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("auto-opens Options on unclosed template errors and supports read-only inspection", async () => {
+    const initial: HookFields[] = [
+      {
+        triggers: [{ scope: "SCOPE_TASK", edges: ["EDGE_EXIT_ERROR"] }],
+        actionSlack: {
+          webhookUrl: "https://hooks.slack.com/services/a/b/c",
+          template: "{{ .Unclosed",
+        },
+      },
+    ];
+    const { user } = renderWithProviders(
+      <HooksFormList defaultValue={initial} readOnly />,
+    );
+
+    expect(screen.queryByTestId("hooks-add")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("hook-drag-handle")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("hook-move-up")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("hook-remove")).not.toBeInTheDocument();
+    expect(screen.getByText(m.hooks_summary_config_issue())).toBeInTheDocument();
+
+    const rowToggle = screen.getByTestId("hook-row-toggle");
+    expect(rowToggle).toBeEnabled();
+    await user.click(rowToggle);
+
+    // Options auto-opened because template has unclosed {{ delimiter.
+    const optionsToggle = screen.getByTestId("hook-options-toggle");
+    expect(optionsToggle).toBeEnabled();
+    expect(optionsToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(m.hooks_options_template_unclosed())).toBeInTheDocument();
+    const textarea = screen.getByRole("textbox", {
+      name: m.hooks_field_text_template(),
+    });
+    expect(textarea.closest("fieldset")).toBeDisabled();
   });
 });

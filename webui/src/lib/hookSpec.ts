@@ -75,6 +75,19 @@ export const filterScopeNamesForContext = (
       (name) => context !== "plan" || !PLAN_DISALLOWED_SCOPES.has(name),
     );
 
+export const isBracketTrigger = (
+  triggers: ScopeTriggerFields[],
+  desc?: HookTypeDescriptor,
+): boolean => {
+  if (desc?.triggerMode === HookTypeDescriptor_TriggerMode.BRACKET) return true;
+  if (desc?.triggerMode === HookTypeDescriptor_TriggerMode.EDGES) return false;
+  if (triggers.length !== 1) return false;
+  const [only] = triggers;
+  return (
+    (only.edges?.length ?? 0) === 0 && (!desc || only.scope !== "SCOPE_TASK")
+  );
+};
+
 export const defaultTriggersForDescriptor = (
   desc: HookTypeDescriptor | undefined,
   context?: HookEditorContext,
